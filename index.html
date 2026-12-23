@@ -429,7 +429,7 @@ let thieves3d=[],hitMeshes=[],fxSprites=[],dustPoints,glowTex,lanternSprites=[],
 const CAM_BASE={x:1.05,y:8.05,z:12.35},CAM_LOOK={x:1.0,y:0.9,z:0.75};
 const MONK_HOME={x:-1.4,z:4.6};
 const MONK_ZONE={x0:-3.35,x1:2.45,z0:-3.4,z1:4.6};
-const M={x:MONK_HOME.x,z:MONK_HOME.z,tx:MONK_HOME.x,tz:MONK_HOME.z,vx:0,vz:0,walk:0,swing:0,swingDir:1,lungeX:0,lungeZ:0,hurt:0,shield:0,dustT:0,flip:1};
+const M={x:MONK_HOME.x,z:MONK_HOME.z,tx:MONK_HOME.x,tz:MONK_HOME.z,vx:0,vz:0,walk:0,swing:0,swingDir:1,lungeX:0,lungeZ:0,hurt:0,shield:0,dustT:0,flip:1,inactive:0,idleT:0.55,idleDir:1,ambientT:0};
 const ptr={inside:false};
 const GROUND_PLANE=new T.Plane(new T.Vector3(0,1,0),0);
 const V3=new T.Vector3(),V3b=new T.Vector3();
@@ -957,6 +957,7 @@ function groundAt(clientX,clientY){
 }
 function aimMonkAt(wx,wy,wz){
   ptr.inside=true;
+  M.inactive=0; M.idleT=Math.min(M.idleT,0.5);
   M.tx=clamp(wx,MONK_ZONE.x0,MONK_ZONE.x1);
   M.tz=clamp(wz,MONK_ZONE.z0,MONK_ZONE.z1);
 }
@@ -985,6 +986,16 @@ function onCanvasTap(clientX,clientY){
   popupAtScreen(clientX-r.left,clientY-r.top,'扑空','gray');
   updateHud();
 }
+function triggerIdleSweep3d(){
+  if(!G||!G.running||G.ended) return;
+  const dir=M.idleDir||1;
+  const reach=1.0+Math.random()*0.28;
+  const tx=M.x+dir*reach, tz=M.z+0.1+Math.random()*0.14;
+  M.swing=1; M.swingDir=dir; M.flip=dir;
+  M.lungeX=dir*0.2; M.lungeZ=0.02;
+  emitBurst(tx,0.12,tz,0xd8c7ae,5,0.62,0.11);
+  M.idleDir=Math.random()<0.45?-dir:dir;
+}
 function updateMonk3d(dt,t){
   if(!monkGroup) return;
   if(!ptr.inside){ M.tx=MONK_HOME.x; M.tz=MONK_HOME.z; }
@@ -1005,6 +1016,23 @@ function updateMonk3d(dt,t){
   if(spd>0.85 && M.dustT<=0){
     M.dustT=0.11;
     emitBurst(M.x-0.22*M.flip,0.12,M.z,0xffd9a0,1,0.35,0.18);
+  }
+  // idle sweeping: when no pointer motion / tap for a beat keep sweeping with dust
+  M.inactive+=dt;
+  const calm=spd<0.32 && M.swing<=0.12 && M.hurt<=0 && M.shield<=0;
+  if(G&&G.running&&!G.ended&&calm&&M.inactive>0.85){
+    M.idleT-=dt; M.ambientT-=dt;
+    if(M.idleT<=0){
+      triggerIdleSweep3d();
+      M.idleT=1.15+Math.random()*0.55;
+    }
+    if(M.ambientT<=0){
+      M.ambientT=0.2;
+      emitBurst(M.x-0.28*M.flip,0.14,M.z+0.05,0xe6d5bc,1,0.34,0.075);
+    }
+  } else {
+    M.idleT=Math.min(M.idleT,0.5);
+    M.ambientT=Math.min(M.ambientT,0.12);
   }
   if(M.swing>0) M.swing=Math.max(0,M.swing-dt*5.0);
   if(M.hurt>0) M.hurt=Math.max(0,M.hurt-dt*3.2);
@@ -1205,7 +1233,7 @@ function startGame(){
   thieves3d.length=0; hitMeshes.length=0;
   $('intro').classList.add('hidden'); $('result').classList.add('hidden'); $('cardmodal').classList.remove('on');
   newState(); G.running=true; updateHud();
-  M.x=MONK_HOME.x; M.z=MONK_HOME.z; M.tx=MONK_HOME.x; M.tz=MONK_HOME.z; M.vx=0; M.vz=0; M.walk=0; M.swing=0; M.hurt=0; M.shield=0; M.flip=1; ptr.inside=false;
+  M.x=MONK_HOME.x; M.z=MONK_HOME.z; M.tx=MONK_HOME.x; M.tz=MONK_HOME.z; M.vx=0; M.vz=0; M.walk=0; M.swing=0; M.hurt=0; M.shield=0; M.flip=1; M.inactive=0; M.idleT=0.55; M.idleDir=1; M.ambientT=0; ptr.inside=false;
   last=0;
   setMsg('香火将尽，守住藏经阁！',1.4);
   beep(330,0.12,'triangle',0.04);
@@ -1383,9 +1411,10 @@ window.__sweeper3d={
   setBooks:function(n){ if(G){ G.books=Math.max(0,Math.min(3,n|0)); updateHud(); } },
   hitBoss:function(){ hitBoss(); },
   hitThiefAt:function(i){ const t=G&&G.thieves[i]; if(t){ triggerMonkSwing(t.x,1.0,t.z); hitThief(t); } },
-  monk:function(){ return {x:M.x,z:M.z,tx:M.tx,tz:M.tz,vx:M.vx,vz:M.vz,swing:M.swing,walk:M.walk,flip:M.flip,hurt:M.hurt,shield:M.shield,px:monkGroup.position.x,pz:monkGroup.position.z,rot:monkGroup.userData.sprite?monkGroup.userData.sprite.material.rotation:0}; },
+  monk:function(){ return {x:M.x,z:M.z,tx:M.tx,tz:M.tz,vx:M.vx,vz:M.vz,swing:M.swing,walk:M.walk,flip:M.flip,hurt:M.hurt,shield:M.shield,inactive:M.inactive,idleT:M.idleT,px:monkGroup.position.x,pz:monkGroup.position.z,rot:monkGroup.userData.sprite?monkGroup.userData.sprite.material.rotation:0}; },
+  fx:function(){ return fxSprites.filter(function(p){return p.active;}).length; },
   groundAt:function(x,y){ const g=groundAt(x,y); return g?{x:g.x,z:g.z}:null; },
-  setPointerWorld:function(x,z,inside){ ptr.inside=inside!==false; if(inside!==false){ M.tx=clamp(x,MONK_ZONE.x0,MONK_ZONE.x1); M.tz=clamp(z,MONK_ZONE.z0,MONK_ZONE.z1); } },
+  setPointerWorld:function(x,z,inside){ ptr.inside=inside!==false; M.inactive=0; M.idleT=Math.min(M.idleT,0.5); if(inside!==false){ M.tx=clamp(x,MONK_ZONE.x0,MONK_ZONE.x1); M.tz=clamp(z,MONK_ZONE.z0,MONK_ZONE.z1); } },
   swingAtWorld:function(x,z){ triggerMonkSwing(x,1.0,z); },
   removeAll:function(){ if(G) for(const t of G.thieves.slice()) removeThief(t); },
   debugSpawnThief:function(kind,x,lane){
