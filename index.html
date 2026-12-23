@@ -22,7 +22,7 @@ body{
 }
 #app{position:relative;width:100%;max-width:440px;height:100dvh;background:var(--night);overflow:hidden}
 #stage{position:absolute;inset:0;background:radial-gradient(circle at 50% 30%,#162338,#070b12 75%)}
-#cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}
 #vignette{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 42%,transparent 52%,rgba(4,7,12,.62) 100%)}
 header{position:absolute;left:0;right:0;top:0;z-index:5;display:flex;align-items:center;gap:8px;padding:10px 10px 22px;background:linear-gradient(180deg,rgba(6,10,16,.92) 0%,rgba(6,10,16,.55) 62%,rgba(6,10,16,0) 100%);pointer-events:none}
 .seal{width:32px;height:32px;border-radius:9px;background:var(--coral);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:900;font-size:17px;border:1.5px solid #ffd9cc;flex:none;transform:rotate(-4deg);box-shadow:0 2px 8px rgba(0,0,0,.5)}
@@ -419,7 +419,7 @@ function buildShelfBook(color,title){
 const $=id=>document.getElementById(id);
 const COL={paper:'#f3eddf',card:'#fffbf1',ink:'#191714',coral:'#ff5a36',cobalt:'#2947ff',lime:'#c9f24d',sun:'#ffc83d',teal:'#17a398',purple:'#7a5cff',muted:'#6e675b'};
 const T=window.THREE;
-const TOTAL=60,BOSS_AT=40,BOSS_TIME=14,BOSS_HP=9,SHELF_X=-3.5,SPAWN_X=6.7,BOSS_X=3.5;
+const TOTAL=60,BOSS_AT=40,BOSS_TIME=14,BOSS_HP=9,BOSS_X=3.5,SHELF_X=-3.5,SPAWN_X=6.7;
 const LANE_Z=[-3.0,-1.5,0,1.5,3.0];
 const LANE_N=5;
 const APP=$('app'),STAGE=$('stage'),CV=$('cv'),POPUPS=$('popups');
@@ -427,6 +427,11 @@ let G=null,last=0,raf=0,cardURL='',lastResult=null,AC=null;
 let renderer,scene,camera,clock=0,monkGroup,broomGroup,bossGroup,flameGroup,bossLight;
 let thieves3d=[],hitMeshes=[],fxSprites=[],dustPoints,glowTex,lanternSprites=[],shelfBooks=[];
 const CAM_BASE={x:1.05,y:8.05,z:12.35},CAM_LOOK={x:1.0,y:0.9,z:0.75};
+const MONK_HOME={x:-1.4,z:4.6};
+const MONK_ZONE={x0:-3.35,x1:2.45,z0:-3.4,z1:4.6};
+const M={x:MONK_HOME.x,z:MONK_HOME.z,tx:MONK_HOME.x,tz:MONK_HOME.z,vx:0,vz:0,walk:0,swing:0,swingDir:1,lungeX:0,lungeZ:0,hurt:0,shield:0,dustT:0,flip:1};
+const ptr={inside:false};
+const GROUND_PLANE=new T.Plane(new T.Vector3(0,1,0),0);
 const V3=new T.Vector3(),V3b=new T.Vector3();
 
 /* ---------- utils ---------- */
@@ -631,7 +636,7 @@ function buildScene(){
   // player: sweeping monk
   // player: sweeping monk — foreground left, fully in frame on every phone aspect
   monkGroup=buildMonk();
-  monkGroup.position.set(-1.4,0,4.6);
+  monkGroup.position.set(MONK_HOME.x,0,MONK_HOME.z);
   monkGroup.scale.setScalar(0.92);
   scene.add(monkGroup);
 
@@ -655,9 +660,17 @@ function buildMonk(){
   const sp=makeCharacterSprite('monk',1.98,1.37);
   sp.position.set(0,1.02,0);
   g.add(sp);
-  // empty pivot kept for the swing animation hooks
+  // swing pivot: carries the golden broom-swoosh arc
   broomGroup=new T.Group(); broomGroup.position.set(0.55,0.02,0.22); g.add(broomGroup);
+  const arcMat=new T.MeshBasicMaterial({color:0xffe39a,transparent:true,opacity:0,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide});
+  const arc=new T.Mesh(new T.TorusGeometry(1.05,0.055,6,30,Math.PI*1.2),arcMat);
+  arc.rotation.x=Math.PI/2; arc.rotation.z=-0.7; broomGroup.add(arc);
+  // golden qi ring under the monk
+  const ringMat=new T.MeshBasicMaterial({color:0xffc83d,transparent:true,opacity:0.18,blending:T.AdditiveBlending,depthWrite:false,side:T.DoubleSide});
+  const ring=new T.Mesh(new T.RingGeometry(0.42,0.52,40),ringMat);
+  ring.rotation.x=-Math.PI/2; ring.position.y=0.045; g.add(ring);
   const sh=new T.Mesh(new T.CircleGeometry(0.74,22),SHADOW_MAT); sh.rotation.x=-Math.PI/2; sh.position.y=0.025; g.add(sh);
+  g.userData.sprite=sp; g.userData.arc=arc; g.userData.arcMat=arcMat; g.userData.ring=ring; g.userData.ringMat=ringMat;
   return g;
 }
 
@@ -851,7 +864,7 @@ function removeThief(t){
 }
 
 function breach(t){
-  G.books=Math.max(0,G.books-1); G.combo=0; G.shake=10;
+  G.books=Math.max(0,G.books-1); G.combo=0; G.shake=10; M.hurt=1; M.flip=-1;
   emitBurst(-3.3,1.3,LANE_Z[t.lane],0xff5a36,10,3.2,0.5);
   popup3D(-3.3,2.2,LANE_Z[t.lane],'经书 -1','bad');
   setMsg('经书被偷走一卷！',1.4);
@@ -906,7 +919,7 @@ function hitBoss(){
   beep(420+G.bossHp*30,0.06,'triangle',0.045);
   if(G.bossHp<=0){
     G.bossActive=false; G.bossDefeated=true;
-    G.score+=300; if(G.books<3) G.books+=1; G.resumeDelay=1.3; G.shake=14;
+    G.score+=300; if(G.books<3) G.books+=1; G.resumeDelay=1.3; G.shake=14; M.shield=1; M.swing=1; M.swingDir=(BOSS_X>M.x)?1:-1; M.lungeX=0.25; M.lungeZ=0;
     emitBurst(BOSS_X,2.0,0,0xffc83d,26,4.2,0.64);
     emitBurst(BOSS_X,1.2,0,0xc9f24d,14,3.2,0.5);
     popup3D(BOSS_X,3.7,0,'一帚定乾坤 +300','big');
@@ -919,7 +932,7 @@ function hitBoss(){
 }
 function bossEscape(){
   G.bossActive=false; G.bossEscaped=true;
-  G.books=Math.max(0,G.books-2); G.combo=0; G.resumeDelay=1.4; G.shake=14;
+  G.books=Math.max(0,G.books-2); G.combo=0; G.resumeDelay=1.4; G.shake=14; M.hurt=1; M.flip=-1;
   emitBurst(BOSS_X,1.8,0,0xff5a36,18,3.6,0.56);
   setMsg('火焰刀掠走两卷经书！',1.8);
   popup3D(BOSS_X,3.2,0,'经书 -2','bad');
@@ -932,21 +945,104 @@ function bossEscape(){
 
 const raycaster=new T.Raycaster();
 const ndc=new T.Vector2();
+const raycaster2=new T.Raycaster();
+const ndc2=new T.Vector2();
+function groundAt(clientX,clientY){
+  const r=CV.getBoundingClientRect();
+  ndc2.x=((clientX-r.left)/r.width)*2-1;
+  ndc2.y=-((clientY-r.top)/r.height)*2+1;
+  raycaster2.setFromCamera(ndc2,camera);
+  const hit=raycaster2.ray.intersectPlane(GROUND_PLANE,V3b);
+  return hit?{x:V3b.x,z:V3b.z}:null;
+}
+function aimMonkAt(wx,wy,wz){
+  ptr.inside=true;
+  M.tx=clamp(wx,MONK_ZONE.x0,MONK_ZONE.x1);
+  M.tz=clamp(wz,MONK_ZONE.z0,MONK_ZONE.z1);
+}
+function triggerMonkSwing(wx,wy,wz){
+  const dx=wx-M.x, dz=wz-M.z, d=Math.hypot(dx,dz)||1;
+  M.swing=1; M.swingDir=dx>=0?1:-1; M.flip=dx>=0?1:-1;
+  M.lungeX=dx/d*0.42; M.lungeZ=dz/d*0.42;
+  emitBurst(M.x+M.lungeX,1.0,M.z+M.lungeZ,0xffd36b,5,1.6,0.3);
+}
 function onCanvasTap(clientX,clientY){
   if(!G||!G.running||G.ended) return;
   const r=CV.getBoundingClientRect();
   ndc.x=((clientX-r.left)/r.width)*2-1;
   ndc.y=-((clientY-r.top)/r.height)*2+1;
   raycaster.setFromCamera(ndc,camera);
+  const gp=groundAt(clientX,clientY);
+  if(gp) aimMonkAt(gp.x,0,gp.z);
   const hits=raycaster.intersectObjects(hitMeshes,false);
   if(hits.length){
     const ref=hits[0].object.userData.ref;
-    if(ref==='boss'){ hitBoss(); return; }
-    if(ref && !ref.dead){ hitThief(ref); return; }
+    if(ref==='boss'){ triggerMonkSwing(BOSS_X,1.8,0); hitBoss(); return; }
+    if(ref && !ref.dead){ triggerMonkSwing(ref.x,1.0,ref.z); hitThief(ref); return; }
   }
+  if(gp) triggerMonkSwing(gp.x,0.8,gp.z);
   G.combo=0; G.misses++;
   popupAtScreen(clientX-r.left,clientY-r.top,'扑空','gray');
   updateHud();
+}
+function updateMonk3d(dt,t){
+  if(!monkGroup) return;
+  if(!ptr.inside){ M.tx=MONK_HOME.x; M.tz=MONK_HOME.z; }
+  M.tx=clamp(M.tx,MONK_ZONE.x0,MONK_ZONE.x1);
+  M.tz=clamp(M.tz,MONK_ZONE.z0,MONK_ZONE.z1);
+  // critically damped spring for silky pointer follow
+  M.vx+=((M.tx-M.x)*88-M.vx*15.5)*dt;
+  M.vz+=((M.tz-M.z)*88-M.vz*15.5)*dt;
+  const spd=Math.hypot(M.vx,M.vz);
+  if(spd>9){ M.vx*=9/spd; M.vz*=9/spd; }
+  M.x+=M.vx*dt; M.z+=M.vz*dt;
+  M.x=clamp(M.x,MONK_ZONE.x0,MONK_ZONE.x1);
+  M.z=clamp(M.z,MONK_ZONE.z0,MONK_ZONE.z1);
+  const moving=spd>0.32;
+  if(moving) M.walk+=dt*(4.2+Math.min(11,spd*2.4));
+  if(spd>0.42 && Math.abs(M.vx)>Math.abs(M.vz)*0.5 && M.swing<0.3) M.flip=M.vx>0?1:-1;
+  M.dustT-=dt;
+  if(spd>0.85 && M.dustT<=0){
+    M.dustT=0.11;
+    emitBurst(M.x-0.22*M.flip,0.12,M.z,0xffd9a0,1,0.35,0.18);
+  }
+  if(M.swing>0) M.swing=Math.max(0,M.swing-dt*5.0);
+  if(M.hurt>0) M.hurt=Math.max(0,M.hurt-dt*3.2);
+  if(M.shield>0) M.shield=Math.max(0,M.shield-dt*1.15);
+  const ph=M.walk;
+  const air=M.swing>0?Math.sin(M.swing*Math.PI):0;
+  const hurtE=M.hurt>0?Math.sin(Math.min(1,M.hurt)*Math.PI):0;
+  const bob=Math.sin(t*2.2)*0.025+(moving?Math.abs(Math.sin(ph))*0.1:0);
+  const lean=clamp(M.vx*0.11,-0.22,0.22);
+  const dir=M.swingDir;
+  const rot=lean+air*0.55*dir+(hurtE?Math.sin(t*48)*0.055*hurtE:0);
+  monkGroup.position.set(M.x+M.lungeX*air,0,M.z+M.lungeZ*air);
+  const sp=monkGroup.userData.sprite;
+  if(sp){
+    const squash=moving?Math.sin(ph*2)*0.03:Math.sin(t*2.2)*0.012;
+    sp.scale.set(1.37*(1-squash)*(1-air*0.05),1.98*(1+squash)*(1+air*0.07),1);
+    sp.position.y=1.02+bob+air*0.05;
+    sp.material.rotation=rot;
+    const map=sp.material.map;
+    if(map){
+      const want=M.flip<0?-1:1;
+      if(map.repeat.x!==want){ map.repeat.x=want; map.offset.x=want<0?1:0; }
+    }
+  }
+  const ringMat=monkGroup.userData.ringMat, ring=monkGroup.userData.ring;
+  if(ringMat&&ring){
+    ringMat.opacity=0.16+0.05*Math.sin(t*3)+M.shield*0.7+air*0.2;
+    const rs=1+M.shield*0.95+air*0.18;
+    ring.scale.set(rs,rs,1);
+  }
+  const arc=monkGroup.userData.arc, arcMat=monkGroup.userData.arcMat;
+  if(arc&&arcMat&&broomGroup){
+    arcMat.opacity=air*0.9;
+    arc.rotation.z=-0.7+(1-M.swing)*2.6*dir;
+    arc.scale.setScalar(0.85+air*0.5);
+    broomGroup.rotation.z=-0.25*air*dir;
+    broomGroup.rotation.x=0.08+air*0.3;
+  }
 }
 
 function rankFor(score){
@@ -1034,16 +1130,8 @@ function animateScene(dt){
   camera.position.set(cx,cy,cz);
   camera.lookAt(CAM_LOOK.x,CAM_LOOK.y,CAM_LOOK.z);
 
-  // monk idle + swing
-  if(monkGroup){
-    monkGroup.position.y=Math.sin(t*2.4)*0.035;
-    monkGroup.rotation.z=Math.sin(t*1.2)*0.018;
-    if(broomGroup){
-      const s=G?G.monkSwing:0;
-      broomGroup.rotation.z=-0.52 + s*s*(-0.9) + Math.sin(t*2.4)*0.03;
-      broomGroup.rotation.x=0.12 + s*0.25;
-    }
-  }
+  // sweeping monk: pointer-follow, walk cycle, broom swing, hurt & qi shield
+  updateMonk3d(dt,t);
   // thieves anim
   for(const th of thieves3d){
     const g=th.group;
@@ -1117,6 +1205,7 @@ function startGame(){
   thieves3d.length=0; hitMeshes.length=0;
   $('intro').classList.add('hidden'); $('result').classList.add('hidden'); $('cardmodal').classList.remove('on');
   newState(); G.running=true; updateHud();
+  M.x=MONK_HOME.x; M.z=MONK_HOME.z; M.tx=MONK_HOME.x; M.tz=MONK_HOME.z; M.vx=0; M.vz=0; M.walk=0; M.swing=0; M.hurt=0; M.shield=0; M.flip=1; ptr.inside=false;
   last=0;
   setMsg('香火将尽，守住藏经阁！',1.4);
   beep(330,0.12,'triangle',0.04);
@@ -1235,8 +1324,17 @@ function drawCard(res){
 /* ---------- events ---------- */
 CV.addEventListener('pointerdown',function(e){
   e.preventDefault();
+  const gp=groundAt(e.clientX,e.clientY);
+  if(gp) aimMonkAt(gp.x,0,gp.z);
   onCanvasTap(e.clientX,e.clientY);
 },{passive:false});
+CV.addEventListener('pointermove',function(e){
+  if(!G||!G.running||G.ended) return;
+  const gp=groundAt(e.clientX,e.clientY);
+  if(gp) aimMonkAt(gp.x,0,gp.z);
+},{passive:true});
+CV.addEventListener('pointerleave',function(){ ptr.inside=false; });
+CV.addEventListener('pointercancel',function(){ ptr.inside=false; });
 CV.addEventListener('contextmenu',function(e){e.preventDefault();});
 $('btn-start').addEventListener('click',startGame);
 $('btn-again').addEventListener('click',startGame);
@@ -1284,7 +1382,11 @@ window.__sweeper3d={
   spawnBoss:function(){ if(G&&!G.bossActive){ spawnBoss(); } },
   setBooks:function(n){ if(G){ G.books=Math.max(0,Math.min(3,n|0)); updateHud(); } },
   hitBoss:function(){ hitBoss(); },
-  hitThiefAt:function(i){ const t=G&&G.thieves[i]; if(t) hitThief(t); },
+  hitThiefAt:function(i){ const t=G&&G.thieves[i]; if(t){ triggerMonkSwing(t.x,1.0,t.z); hitThief(t); } },
+  monk:function(){ return {x:M.x,z:M.z,tx:M.tx,tz:M.tz,vx:M.vx,vz:M.vz,swing:M.swing,walk:M.walk,flip:M.flip,hurt:M.hurt,shield:M.shield,px:monkGroup.position.x,pz:monkGroup.position.z,rot:monkGroup.userData.sprite?monkGroup.userData.sprite.material.rotation:0}; },
+  groundAt:function(x,y){ const g=groundAt(x,y); return g?{x:g.x,z:g.z}:null; },
+  setPointerWorld:function(x,z,inside){ ptr.inside=inside!==false; if(inside!==false){ M.tx=clamp(x,MONK_ZONE.x0,MONK_ZONE.x1); M.tz=clamp(z,MONK_ZONE.z0,MONK_ZONE.z1); } },
+  swingAtWorld:function(x,z){ triggerMonkSwing(x,1.0,z); },
   removeAll:function(){ if(G) for(const t of G.thieves.slice()) removeThief(t); },
   debugSpawnThief:function(kind,x,lane){
     spawnThief(kind||'thief', lane==null?1:lane, x==null?2:x);
